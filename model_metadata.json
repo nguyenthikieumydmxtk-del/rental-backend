@@ -1,18 +1,19 @@
 {
-  "model": "Ridge",
+  "model": "ElasticNet",
   "best_params": {
-    "alpha": 56.23413251903491
+    "alpha": 0.018738174228603847,
+    "l1_ratio": 0.1
   },
-  "cv_r2_log": 0.47094183198418177,
-  "nested_cv_r2_log": 0.4832261496045148,
+  "cv_r2_log": 0.5110703503828404,
+  "nested_cv_r2_log": 0.495951326934507,
   "holdout_test": {
-    "r2_log": 0.5123543242547854,
-    "mae_vnd": 713851.9055408357,
-    "median_ape": 0.18412497583310033,
-    "mape": 0.2377965970915368,
-    "within20": 0.53125
+    "r2_log": 0.4975021554099206,
+    "mae_vnd": 748669.3551306187,
+    "median_ape": 0.18354270680585882,
+    "mape": 0.2447015730108955,
+    "within20": 0.5470588235294118
   },
-  "n_train_rows": 1119,
+  "n_train_rows": 848,
   "input_columns": [
     "size_m2",
     "dist_to_cbd",
@@ -41,6 +42,7 @@
     "Hòa Khánh",
     "Hòa Xuân",
     "Hải Châu",
+    "Hải Vân",
     "Liên Chiểu",
     "Ngũ Hành Sơn",
     "Sơn Trà",

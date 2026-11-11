@@ -1,130 +1,120 @@
-# Rental Price Prediction API — Da Nang
+# Rental Price Prediction API — Đà Nẵng
 
-Backend dự đoán giá thuê phòng trọ và căn hộ/chung cư tại Đà Nẵng bằng hai pipeline riêng, cung cấp API bằng FastAPI và giải thích kết quả bằng SHAP. Giao diện Streamlit và script huấn luyện cho từng model chạy riêng.
+Backend dự đoán giá thuê **phòng trọ** và **căn hộ/chung cư** tại Đà Nẵng. API dùng FastAPI, nạp hai model đã huấn luyện từ file artifact và trả về dự đoán cùng phần giải thích SHAP.
 
-> **Phạm vi triển khai:** Render được cấu hình để chạy **FastAPI backend**. Hai giao diện Streamlit (`app.py` và `zzz.py`) mặc định gọi `http://localhost:8000`; nếu chạy frontend ở nơi khác, hãy cấu hình URL backend tương ứng trong giao diện.
+> **Phạm vi Render:** Blueprint hiện tại chỉ triển khai FastAPI (`main.py`). Script huấn luyện chạy ngoại tuyến, không chạy trong quá trình build hay khởi động service. `app.py` là giao diện Streamlit riêng, hiện gọi API tại `http://localhost:8000`; nó không được triển khai bởi `render.yaml`.
 
 ## Mục lục
 
-- [Tính năng](#tính-năng)
 - [Cấu trúc dự án](#cấu-trúc-dự-án)
-- [Model và dữ liệu](#model-và-dữ-liệu)
+- [Huấn luyện và kết quả](#huấn-luyện-và-kết-quả)
 - [Chạy local](#chạy-local)
 - [API](#api)
 - [Triển khai backend lên Render](#triển-khai-backend-lên-render)
 - [Huấn luyện lại model](#huấn-luyện-lại-model)
-- [Đẩy dự án lên GitHub](#đẩy-dự-án-lên-github)
-- [Lưu ý](#lưu-ý)
-
-## Tính năng
-
-- Dự đoán giá thuê theo VND/tháng cho phòng trọ hoặc căn hộ/chung cư.
-- Trả về khoảng giá tham khảo dựa trên sai số median APE của tập test.
-- Giải thích các yếu tố ảnh hưởng đến dự đoán bằng SHAP.
-- Cung cấp metadata, danh sách lựa chọn và trạng thái dịch vụ qua API.
-- Hỗ trợ huấn luyện model phòng trọ bằng `train.py` và model căn hộ/chung cư bằng `train_canho.py`.
+- [Lưu ý vận hành](#lưu-ý-vận-hành)
 
 ## Cấu trúc dự án
 
 ```text
 .
-├── app.py                       # Giao diện Streamlit phòng trọ
-├── zzz.py                       # Giao diện Streamlit căn hộ/chung cư
-├── main.py                      # FastAPI backend cho cả hai pipeline
-├── train.py                     # Huấn luyện model phòng trọ
-├── train_canho.py               # Huấn luyện model căn hộ/chung cư
-├── rental_price_model_tro.pkl   # Pipeline phòng trọ đã huấn luyện
-├── rental_price_model_canho_hgb.pkl # Pipeline căn hộ/chung cư
-├── model_metadata.json          # Metadata model phòng trọ
-├── model_metadata_canho_hgb.json # Metadata model căn hộ/chung cư
-├── rental_room_rows1.csv        # Dữ liệu; backend dùng làm nền SHAP
-├── pyproject.toml               # Khai báo project và dependencies phát triển
-├── uv.lock                      # Lockfile cho môi trường uv
-├── requirements-render.txt      # Dependencies runtime ghim theo model hiện tại
-├── render.yaml                  # Render Blueprint cho FastAPI
-├── .gitignore                   # Loại môi trường local và file sinh khi train
+├── main.py                           # FastAPI backend cho cả hai loại hình
+├── app.py                            # Giao diện Streamlit
+├── train_tro.py                      # Huấn luyện model phòng trọ
+├── train_canho.py                   # Huấn luyện model căn hộ/chung cư
+├── rental_price_model_tro.pkl        # Pipeline phòng trọ đã fit
+├── model_metadata.json               # Metadata và metric phòng trọ
+├── rental_price_model_canho_hgb.pkl  # Pipeline căn hộ/chung cư đã fit
+├── model_metadata_canho_hgb.json     # Metadata và metric căn hộ/chung cư
+├── rental_room_rows1.csv             # Dataset dùng huấn luyện và làm nền SHAP
+├── requirements-render.txt           # Dependencies của backend trên Render
+├── render.yaml                       # Render Blueprint
+├── pyproject.toml                     # Dependencies project và Python tối thiểu
+├── uv.lock                            # Lockfile uv
 └── README.md
 ```
 
-Các file Python, model và dữ liệu được giữ ở thư mục gốc vì ứng dụng đang tham chiếu tới chúng bằng đường dẫn tương đối. Không chuyển chúng sang thư mục con nếu chưa cập nhật các đường dẫn tương ứng trong code.
+Backend mặc định tìm model, metadata và CSV trong thư mục gốc của service. Giữ nguyên tên/vị trí các file này khi deploy, hoặc cấu hình đường dẫn bằng biến môi trường ở phần [Render](#triển-khai-backend-lên-render).
 
-## Model và dữ liệu
+## Huấn luyện và kết quả
 
-Backend nạp các artifact sau khi khởi động:
+Cả hai script đọc `rental_room_rows1.csv`, lọc đúng loại hình và tin đăng năm **2026**, loại bản ghi trùng và lọc ngoại lệ theo IQR trên log giá và diện tích. Các model được tối ưu trên log giá, đánh giá trên tập holdout 20% (random state 42), sau đó pipeline cuối cùng được fit lại trên toàn bộ dữ liệu đã lọc và lưu thành `.pkl`.
 
-| File | Mục đích |
-|---|---|
-| `rental_price_model_tro.pkl` | Pipeline phòng trọ đã fit |
-| `model_metadata.json` | Đặc trưng, danh sách category, metric và phiên bản model phòng trọ |
-| `rental_price_model_canho_hgb.pkl` | Pipeline HistGradientBoosting căn hộ/chung cư đã fit |
-| `model_metadata_canho_hgb.json` | Đặc trưng, danh sách category, metric và phiên bản model căn hộ |
-| `rental_room_rows1.csv` | Dữ liệu nền tùy chọn để khởi tạo giải thích SHAP cho cả hai mode |
+### Phòng trọ
 
-Hai model hiện tại được tạo với `scikit-learn 1.9.1`, `pandas 3.1.0`, `numpy 2.5.4` và `joblib 1.6.0`. Các phiên bản phục vụ backend được ghim trong `requirements-render.txt` để giảm rủi ro không tương thích khi nạp file pickle. SHAP dùng LinearExplainer cho pipeline tuyến tính và PermutationExplainer cho HistGradientBoosting.
+`train_tro.py` so sánh Linear Regression, Ridge, Lasso và ElasticNet bằng GridSearchCV với RepeatedKFold 5 fold × 3 lần lặp; đồng thời chạy nested CV 5 fold. Pipeline biến đổi log/chuẩn hóa diện tích và biến số, mã hóa nội thất theo thứ tự, one-hot các biến phân loại và gộp nhóm hiếm. Model đã lưu là **ElasticNet**.
 
-Nếu không có CSV nền, backend vẫn có thể chạy với baseline thay thế. Có thể đặt đường dẫn bằng `ROOM_MODEL_PATH`, `ROOM_META_PATH`, `ROOM_CSV_PATH`, `APARTMENT_MODEL_PATH`, `APARTMENT_META_PATH` và `APARTMENT_CSV_PATH`. `MODEL_PATH`, `META_PATH` và `CSV_PATH` được giữ làm alias tương thích cho artifact phòng trọ/dữ liệu dùng chung.
-
-Metric holdout của model phòng trọ được lưu trong `model_metadata.json`:
-
-| Metric | Giá trị |
+| Thông tin / metric | Kết quả |
 |---|---:|
-| R² trên log(giá) | 0.5124 |
-| MAE | 713,852 VND |
-| Median APE | 18.41% |
-| Dự đoán trong ±20% | 53.13% |
+| Số mẫu sau lọc | 848 |
+| Tham số tốt nhất | `alpha=0.018738`, `l1_ratio=0.1` |
+| CV R² trên log giá | 0.5111 |
+| Nested CV R² trên log giá | 0.4960 |
+| Holdout R² trên log giá | 0.4975 |
+| Holdout MAE | 748,669 VND |
+| Holdout Median APE | 18.35% |
+| Holdout MAPE | 24.47% |
+| Dự đoán sai không quá 20% | 54.71% |
 
-Metric holdout của model căn hộ/chung cư trong `model_metadata_canho_hgb.json`:
+### Căn hộ/chung cư
 
-| Metric | Giá trị |
+`train_canho.py` dùng HistGradientBoostingRegressor với biến phân loại được mã hóa ordinal và khai báo cho estimator. Script tìm kiếm ngẫu nhiên 80 tổ hợp siêu tham số bằng RepeatedKFold 5 fold × 2 lần lặp, chạy nested CV 5 fold và tính permutation importance trên holdout.
+
+| Thông tin / metric | Kết quả |
 |---|---:|
-| R² trên log(giá) | 0.6665 |
-| MAE | 2,253,173 VND |
-| Median APE | 16.99% |
-| Dự đoán trong ±20% | 57.88% |
+| Số mẫu sau lọc | 1,649 |
+| Model | HistGradientBoostingRegressor |
+| CV R² trên log giá | 0.6444 |
+| Nested CV R² trên log giá | 0.6355 |
+| Holdout R² trên log giá | 0.6665 |
+| Holdout MAE | 2,253,173 VND |
+| Holdout Median APE | 16.99% |
+| Holdout MAPE | 20.40% |
+| Dự đoán sai không quá 20% | 57.88% |
 
-Đây là kết quả đánh giá của model đã lưu, không phải cam kết hiệu năng trên dữ liệu mới.
+Các số liệu trên lấy từ `model_metadata.json` và `model_metadata_canho_hgb.json` đang có trong repository. **MAE** là sai số tuyệt đối trung bình theo VND; **Median APE** là trung vị sai số phần trăm tuyệt đối. Đây là kết quả trên tập holdout của lần huấn luyện tương ứng, không phải cam kết cho dữ liệu mới. API dùng Median APE của holdout để tạo `range_estimate`; đó là khoảng tham khảo thô, không phải khoảng tin cậy thống kê.
+
+Backend nạp hai model `.pkl` và metadata khi khởi động. CSV được dùng làm tập nền khi khởi tạo phần giải thích SHAP; nếu thiếu CSV, backend có thể chạy với nền thay thế nhưng phần giải thích sẽ không dùng phân bố nền từ dữ liệu. Các artifact hiện được tạo với `scikit-learn 1.9.1`, `pandas 3.1.0`, `numpy 2.5.4` và `joblib 1.6.0`; các phiên bản này được ghim trong `requirements-render.txt` để tương thích với model đã lưu.
 
 ## Chạy local
 
-Yêu cầu Python **3.14**. Có thể dùng `uv` để đồng bộ đúng lockfile:
+Yêu cầu Python **3.14 trở lên**. Dùng `uv` để đồng bộ dependencies theo lockfile:
 
 ```powershell
 python -m pip install uv
 uv sync --frozen
 ```
 
-Khởi chạy FastAPI:
+Chạy backend:
 
 ```powershell
 uv run uvicorn main:app --reload --host 0.0.0.0 --port 8000
 ```
 
-Mở tài liệu API tại <http://localhost:8000/docs>, hoặc kiểm tra trạng thái tại <http://localhost:8000/health>.
+Mở Swagger UI tại <http://localhost:8000/docs>, ReDoc tại <http://localhost:8000/redoc> hoặc health check tại <http://localhost:8000/health>.
 
-Chạy một trong hai giao diện Streamlit trong terminal khác:
+`app.py` có thể chạy riêng sau khi backend local đã hoạt động:
 
 ```powershell
-# Phòng trọ
 uv run streamlit run app.py
-
-# Căn hộ/chung cư
-uv run streamlit run zzz.py
 ```
 
-Hai giao diện mặc định kết nối tới backend local tại `http://localhost:8000`.
+Giao diện hiện gọi `http://localhost:8000`. Muốn dùng giao diện với backend ở domain khác thì cần cấu hình URL backend cho giao diện; thao tác đó nằm ngoài Blueprint API hiện tại.
 
 ## API
 
 | Method | Endpoint | Mô tả |
 |---|---|---|
-| `GET` | `/health` | Trạng thái server và model |
-| `GET` | `/meta?property_type=room` | Metadata model phòng trọ (mặc định) |
-| `GET` | `/meta?property_type=apartment` | Metadata model căn hộ/chung cư |
-| `POST` | `/predict` | Tự chọn pipeline theo `property_type` hoặc trường `rooms`; trả giá, khoảng tham khảo và giải thích SHAP |
+| `GET` | `/health` | Trạng thái service và trạng thái nạp từng model |
+| `GET` | `/meta?property_type=room` | Metadata phòng trọ; mặc định là `room` |
+| `GET` | `/meta?property_type=apartment` | Metadata căn hộ/chung cư |
+| `POST` | `/predict` | Dự đoán giá và giải thích SHAP |
 | `GET` | `/docs` | Swagger UI |
 | `GET` | `/redoc` | ReDoc |
 
-Ví dụ request `POST /predict`:
+`POST /predict` nhận trường `property_type` là `room` hoặc `apartment`. Nếu bỏ trường này, backend xem payload có `rooms` là căn hộ; nếu không có `rooms` thì là phòng trọ. Danh sách giá trị hợp lệ cho `ward_name`, `furnishing_status`, `nearest_beach_code` và `nearest_uni_code` lấy từ `/meta`.
+
+Ví dụ phòng trọ:
 
 ```json
 {
@@ -143,7 +133,7 @@ Ví dụ request `POST /predict`:
 }
 ```
 
-Payload căn hộ/chung cư dùng cùng các trường vị trí/tiện ích nhưng đặt `"property_type": "apartment"` và thêm `rooms`, ví dụ:
+Ví dụ căn hộ/chung cư:
 
 ```json
 {
@@ -157,78 +147,89 @@ Payload căn hộ/chung cư dùng cùng các trường vị trí/tiện ích nh�
   "has_elevator": 1,
   "has_window": 1,
   "furnishing_status": "Đầy đủ nội thất",
-  "ward_name": "Phước Mỹ",
+  "ward_name": "Sơn Trà",
   "nearest_beach_code": "MyKhe",
   "nearest_uni_code": "DUE"
 }
 ```
 
-Để tương thích frontend cũ, nếu không gửi `property_type`, backend xem payload có trường `rooms` là căn hộ; payload không có `rooms` được xem là phòng trọ. Các category hợp lệ được trả về từ endpoint `/meta` tương ứng. Response dự đoán gồm `prediction`, `explanation` và thông tin model.
+Response thành công gồm `input`, `prediction` (trong đó có `price_vnd`, `price_million_vnd` và `range_estimate`), `explanation` và thông tin `model`.
 
 ## Triển khai backend lên Render
 
-Blueprint trong `render.yaml` tạo một **Web Service** chạy `main:app`, nạp cả hai pipeline, cài dependencies runtime từ `requirements-render.txt` và dùng endpoint `/health` làm health check.
+`render.yaml` đã khai báo Web Service Python, gói **Free**, lệnh cài dependencies, lệnh chạy Uvicorn, health check `/health` và Python **3.14.2**. Render tự cấp biến `$PORT`; không cần đặt cổng cố định.
 
-1. Đẩy toàn bộ dự án lên một repository GitHub. Đảm bảo repository có `main.py`, cả hai file model và metadata, `rental_room_rows1.csv`, `requirements-render.txt` và `render.yaml`.
-2. Đăng nhập Render, chọn **New + → Blueprint** và kết nối repository.
-3. Xác nhận cấu hình được đọc từ `render.yaml`, sau đó tạo service và chờ build/deploy hoàn tất.
-4. Mở URL Render cấp cho service:
-   - `/health` để xác nhận cả hai model đã được nạp (`models_loaded`).
-   - `/docs` để thử API.
-   - `/meta` để xem danh sách category và metric.
-5. Gọi `POST /predict` bằng payload mẫu ở phần [API](#api).
+### Trước khi deploy
 
-Các thiết lập cốt lõi đã khai báo trong Blueprint:
+Đảm bảo repository GitHub có các file runtime sau và commit phiên bản model/metadata bạn muốn triển khai:
 
-- Python `3.14.2`.
-- Build command: `pip install -r requirements-render.txt`.
-- Start command: `uvicorn main:app --host 0.0.0.0 --port $PORT`.
-- Health check: `/health`.
-- Cần giữ artifacts của cả phòng trọ và căn hộ/chung cư trong repository/deployment.
+- `main.py`, `requirements-render.txt`, `render.yaml`
+- `rental_price_model_tro.pkl`, `model_metadata.json`
+- `rental_price_model_canho_hgb.pkl`, `model_metadata_canho_hgb.json`
+- `rental_room_rows1.csv` (khuyến nghị để dùng dataset làm nền SHAP)
 
-Nếu deploy thủ công thay vì dùng Blueprint, chọn runtime Python, đặt build/start command như trên và đặt health check path là `/health`. Giữ các file model và metadata của cả hai mode ở thư mục làm việc của service. Đặt các biến `ROOM_MODEL_PATH`, `ROOM_META_PATH`, `ROOM_CSV_PATH`, `APARTMENT_MODEL_PATH`, `APARTMENT_META_PATH`, `APARTMENT_CSV_PATH` nếu artifact nằm ở vị trí khác.
+Kiểm tra thay đổi trước khi đẩy lên GitHub để chắc chắn model và metadata thuộc cùng một lần huấn luyện. Không cần đưa script huấn luyện hoặc toàn bộ dependencies phát triển vào lệnh build của backend.
 
-`ALLOWED_ORIGINS` mặc định là `*` theo cấu hình hiện tại của backend. Nếu frontend chạy ở domain riêng, hãy đặt biến này thành các origin được phép, phân cách bằng dấu phẩy và không có khoảng trắng, ví dụ `https://example.com,https://www.example.com`.
+### Deploy bằng Blueprint
+
+1. Đẩy repository lên GitHub.
+2. Trong Render chọn **New + → Blueprint**, kết nối repository và xác nhận `render.yaml`.
+3. Tạo service, theo dõi log build và chờ service chuyển sang trạng thái **Live**.
+4. Thay `<service-url>` bằng URL Render cấp và kiểm tra:
+   - `https://<service-url>/health`: `model_loaded` cần là `true`, `models_loaded.room` và `models_loaded.apartment` đều là `true`.
+   - `https://<service-url>/docs`: thử request `POST /predict`.
+   - `https://<service-url>/meta?property_type=room` và `...?property_type=apartment`: xác nhận metadata/category.
+
+### Deploy thủ công
+
+Nếu tạo Web Service thay vì Blueprint, chọn runtime Python và đặt:
+
+| Thiết lập | Giá trị |
+|---|---|
+| Build command | `pip install -r requirements-render.txt` |
+| Start command | `uvicorn main:app --host 0.0.0.0 --port $PORT` |
+| Health check path | `/health` |
+| Python version | `3.14.2` |
+
+### Biến môi trường tùy chọn
+
+| Biến | Giá trị mặc định | Mục đích |
+|---|---|---|
+| `ALLOWED_ORIGINS` | `*` | Danh sách origin CORS, phân cách bằng dấu phẩy |
+| `ROOM_MODEL_PATH` | `rental_price_model_tro.pkl` | Đường dẫn model phòng trọ |
+| `ROOM_META_PATH` | `model_metadata.json` | Đường dẫn metadata phòng trọ |
+| `ROOM_CSV_PATH` | `rental_room_rows1.csv` | CSV nền SHAP phòng trọ |
+| `APARTMENT_MODEL_PATH` | `rental_price_model_canho_hgb.pkl` | Đường dẫn model căn hộ |
+| `APARTMENT_META_PATH` | `model_metadata_canho_hgb.json` | Đường dẫn metadata căn hộ |
+| `APARTMENT_CSV_PATH` | `rental_room_rows1.csv` | CSV nền SHAP căn hộ |
+
+`MODEL_PATH`, `META_PATH` và `CSV_PATH` cũng được backend hỗ trợ làm alias tương thích. Khi triển khai, mặc định nên giữ artifacts ở thư mục gốc và chỉ đặt biến đường dẫn nếu chúng được lưu nơi khác. Với frontend chạy ở domain riêng, đặt `ALLOWED_ORIGINS` thành các origin được phép, ví dụ `https://example.com,https://www.example.com`.
 
 ## Huấn luyện lại model
 
-Trong môi trường đã cài dependencies của project (`uv sync --frozen`):
+Chạy từ thư mục gốc sau khi cài dependencies project (`uv sync --frozen`):
 
 ```powershell
-uv run python train.py rental_room_rows1.csv
-```
+# Model phòng trọ
+uv run python train_tro.py rental_room_rows1.csv
 
-Huấn luyện lại model căn hộ/chung cư:
-
-```powershell
+# Model căn hộ/chung cư
 uv run python train_canho.py rental_room_rows1.csv
 ```
 
-`train.py` ghi đè artifacts phòng trọ; `train_canho.py` ghi đè artifacts căn hộ/chung cư. Cả hai tạo các file kết quả huấn luyện/biểu đồ. Sau khi tạo model mới:
+`train_tro.py` tạo/cập nhật `rental_price_model_tro.pkl`, `model_metadata.json`, `cv_results_tro.csv` và `lr_tro_final_results.png`. `train_canho.py` tạo/cập nhật `rental_price_model_canho_hgb.pkl` và `model_metadata_canho_hgb.json`. Quá trình tìm kiếm tham số và nested CV có thể tốn thời gian; không chạy các script này trong build hoặc start command của Render.
 
-1. Kiểm tra metric và phiên bản thư viện trong metadata tương ứng (`model_metadata.json` hoặc `model_metadata_canho_hgb.json`).
-2. Đảm bảo các phiên bản runtime trong `requirements-render.txt` tương thích với phiên bản đã dùng để train, đặc biệt là scikit-learn.
-3. Chạy thử API local trước khi cập nhật các artifact lên GitHub và deploy lại Render.
+Sau khi huấn luyện:
 
-## Đẩy dự án lên GitHub
+1. Xem metric và `versions` trong metadata được tạo.
+2. Kiểm tra các phiên bản dependency runtime khớp với phiên bản đã dùng để tạo `.pkl`, đặc biệt là scikit-learn.
+3. Chạy API local và kiểm tra `/health`, `/meta` và `/predict`.
+4. Commit model cùng metadata tương ứng; sau đó push để Render deploy phiên bản mới.
 
-Tạo repository trên GitHub, sau đó chạy tại thư mục dự án:
+## Lưu ý vận hành
 
-```powershell
-git init
-git add .
-git status
-git commit -m "Prepare rental price API for Render deployment"
-git branch -M main
-git remote add origin https://github.com/<username>/<repository>.git
-git push -u origin main
-```
-
-Thay `<username>` và `<repository>` bằng thông tin repository của bạn. Kiểm tra `git status` trước khi commit; `.venv`, cache Python và file đầu ra sinh ra khi train đã được loại khỏi Git bởi `.gitignore`.
-
-## Lưu ý
-
-- Giữ nguyên tên và vị trí tương đối của các file artifact khi chạy backend với cấu hình mặc định.
-- Không commit thông tin bí mật, token hoặc file môi trường chứa secrets.
-- Dataset cần được chia sẻ/đẩy lên GitHub chỉ khi bạn có quyền sử dụng và phân phối dữ liệu đó.
-- `train.py` là script huấn luyện ngoại tuyến; Render chỉ chạy API, không huấn luyện model trong quá trình khởi động.
+- `/health` cần báo đã nạp đủ cả hai model; nếu không, xem log khởi động để tìm lỗi đường dẫn hoặc lỗi khi nạp artifact.
+- CSV nền dùng cho giải thích SHAP, không phải để huấn luyện khi service khởi động. Nếu CSV không tồn tại, API dùng nền thay thế và phần giải thích có thể khác.
+- Không đổi tên hoặc di chuyển artifacts mà không cập nhật biến môi trường tương ứng.
+- Chỉ deploy file pickle và dữ liệu mà bạn tin cậy và có quyền sử dụng/phân phối.
+- Không đưa token, secrets hoặc file môi trường chứa secrets lên GitHub.

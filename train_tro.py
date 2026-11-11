@@ -1,5 +1,5 @@
 """
-Linear Regression dự đoán giá thuê - CHỈ PHÒNG TRỌ 2025-2026 (Đà Nẵng)
+Linear Regression dự đoán giá thuê - CHỈ PHÒNG TRỌ 2026 (Đà Nẵng)
 Tối ưu tham số (Ridge / Lasso / ElasticNet vs LinearRegression) + xuất file PKL.
 
 Chạy:  python rental_price_lr_tro_final.py [đường_dẫn_csv]
@@ -36,18 +36,17 @@ RANDOM_STATE = 42
 MODEL_PATH = "rental_price_model_tro.pkl"
 
 # ----------------------------------------------------------------------------
-# 1. LỌC & LÀM SẠCH  (giữ nguyên logic của bạn)
+# 1. LỌC & LÀM SẠCH
 # ----------------------------------------------------------------------------
 df = pd.read_csv(CSV_PATH)
 
 df = df[df["category_name"] == "Phòng trọ"].copy()
 n_tro = len(df)
 
-# posted_date có 2 định dạng -> format="mixed" để không bị NaT
+# posted_date có nhiều định dạng -> format="mixed" để không bị NaT, chỉ giữ năm 2026
 df["posted_date"] = pd.to_datetime(df["posted_date"], format="mixed")
-df = df[df["posted_date"].dt.year.isin([2025,2026])].copy()
+df = df[df["posted_date"].dt.year.isin([2026])].copy()
 n_year = len(df)
-df = df[df["ward_name"] != "Hải Vân"]
 
 df = df.drop_duplicates(
     ["latitude", "longitude", "price_vnd", "size_m2", "furnishing_status"]
@@ -64,11 +63,11 @@ df["log_price"] = np.log(df["price_vnd"])
 def iqr_mask(s: pd.Series, k: float = 1.5) -> pd.Series:
     q1, q3 = s.quantile([0.25, 0.75])
     iqr = q3 - q1
-    return s.between(q1 - k * iqr, q3 + 1 * iqr)
+    return s.between(q1 - k * iqr, q3 + k * iqr)
 
 
 df = df[iqr_mask(df["log_price"]) & iqr_mask(df["size_m2"])].reset_index(drop=True)
-print(f"Phòng trọ: {n_tro} -> năm 2025-2026: {n_year} -> bỏ trùng {n_dedup} "
+print(f"Phòng trọ: {n_tro} -> năm 2026: {n_year} -> bỏ trùng {n_dedup} "
       f"-> bỏ outlier IQR {len(df)}")
 print(f"Giá còn lại: {df.price_vnd.min():,.0f} - {df.price_vnd.max():,.0f} VND | "
       f"Diện tích: {df.size_m2.min():.0f} - {df.size_m2.max():.0f} m2")
@@ -76,7 +75,7 @@ print(f"Giá còn lại: {df.price_vnd.min():,.0f} - {df.price_vnd.max():,.0f} V
 # ----------------------------------------------------------------------------
 # 2. PIPELINE TIỀN XỬ LÝ (nhận DỮ LIỆU THÔ -> file PKL dùng trực tiếp được)
 #    - size_m2            -> log -> chuẩn hoá          (= log_size)
-#    - furnishing_status  -> "Không xác định" => "Không nội thất" -> label encode 0-3
+#    - furnishing_status  -> "Không xác định" => "Không nội thất" -> ordinal encode 0-3 -> chuẩn hoá
 #    - ward_name, nearest_beach_code, nearest_uni_code -> one-hot (drop first)
 #      (nhóm hiếm < MIN_FREQ mẫu được gộp vào "infrequent" để tránh quá khớp)
 #    - dist_*, has_*      -> chuẩn hoá (cần thiết cho Ridge/Lasso/ElasticNet)
@@ -166,10 +165,10 @@ def make_preprocessor() -> ColumnTransformer:
 
 pipe = Pipeline([("prep", make_preprocessor()), ("model", LinearRegression())])
 
-X, y = df[RAW_FEATURES], df["log_price"]   # tối ưu trên thang log (như các bản trước)
+X, y = df[RAW_FEATURES], df["log_price"]   # tối ưu trên thang log(price_vnd)
 
 # ----------------------------------------------------------------------------
-# 3. TỐI ƯU THAM SỐ
+# 3. TỐI ƯU THAM SỐ (GridSearchCV + RepeatedKFold)
 #    LinearRegression thuần KHÔNG có tham số -> thêm các biến thể có regularization.
 # ----------------------------------------------------------------------------
 param_grid = [
@@ -217,7 +216,7 @@ print(f"\n[Nested CV 5x5]   Có tối ưu tham số : R2 = {nested.mean():.4f} �
 print(f"[CV 5-fold]       LinearRegression thuần: R2 = {plain.mean():.4f} ± {plain.std():.4f}")
 
 # ----------------------------------------------------------------------------
-# 4. ĐÁNH GIÁ TRÊN TẬP TEST (mô hình chỉ học từ 80% train)
+# 4. ĐÁNH GIÁ TRÊN TẬP TEST HOLD-OUT 20% (mô hình chỉ học từ 80% train)
 # ----------------------------------------------------------------------------
 def report(name, est):
     p_log = est.predict(X_te)
@@ -243,7 +242,7 @@ metrics, pred, true, pred_log = report(f"Mô hình tối ưu ({type(best_model).
                                        search.best_estimator_)
 
 # ----------------------------------------------------------------------------
-# 5. HUẤN LUYỆN LẠI TRÊN TOÀN BỘ DỮ LIỆU & XUẤT PKL
+# 5. HUẤN LUYỆN LẠI TRÊN TOÀN BỘ DỮ LIỆU & XUẤT PKL + METADATA
 #    TransformedTargetRegressor: nhập dữ liệu thô -> trả GIÁ THUÊ (VND)
 # ----------------------------------------------------------------------------
 final = TransformedTargetRegressor(
@@ -260,7 +259,7 @@ joblib.dump(final, MODEL_PATH)
 size_kb = __import__("os").path.getsize(MODEL_PATH) / 1024
 print(f"\nĐã lưu model: {MODEL_PATH} ({size_kb:.1f} KB)")
 
-# Hệ số (thang log, biến số đã chuẩn hoá)
+# Hệ số hồi quy (thang log, biến số đã chuẩn hoá)
 reg = final.regressor_
 names = reg.named_steps["prep"].get_feature_names_out()
 coefs = pd.Series(reg.named_steps["model"].coef_, index=names)
@@ -301,7 +300,7 @@ print(f"\n[Dự đoán mẫu] phòng 25m2, đầy đủ nội thất, Hòa Khán
       f"-> {loaded.predict(sample)[0]:,.0f} VND/tháng")
 
 # ----------------------------------------------------------------------------
-# 7. BIỂU ĐỒ
+# 7. VẼ BIỂU ĐỒ ĐÁNH GIÁ (Thực tế vs Dự đoán & Residual plot)
 # ----------------------------------------------------------------------------
 fig, ax = plt.subplots(1, 2, figsize=(12, 5))
 ax[0].scatter(true / 1e6, pred / 1e6, s=10, alpha=0.4)
