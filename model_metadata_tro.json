@@ -1,17 +1,18 @@
 {
-  "model": "ElasticNet",
+  "model": "LightGBMRegressor",
+  "category": "Phòng trọ",
   "best_params": {
-    "alpha": 0.018738174228603847,
-    "l1_ratio": 0.1
+    "regressor__model__learning_rate": 0.03,
+    "regressor__model__n_estimators": 100,
+    "regressor__model__num_leaves": 31
   },
-  "cv_r2_log": 0.5110703503828404,
-  "nested_cv_r2_log": 0.495951326934507,
+  "cv_r2_vnd": 0.500066577862056,
+  "cv_r2_log": null,
+  "nested_cv_r2_log": 0.500751442587726,
   "holdout_test": {
-    "r2_log": 0.4975021554099206,
-    "mae_vnd": 748669.3551306187,
-    "median_ape": 0.18354270680585882,
-    "mape": 0.2447015730108955,
-    "within20": 0.5470588235294118
+    "median_ape": 0.19019660053070062,
+    "mape": 0.24441553905729207,
+    "n_rows": 838
   },
   "n_train_rows": 848,
   "input_columns": [
@@ -31,8 +32,7 @@
     "Không nội thất",
     "Nội thất cơ bản",
     "Đầy đủ nội thất",
-    "Nội thất cao cấp",
-    "Không xác định (tự đổi thành Không nội thất)"
+    "Nội thất cao cấp"
   ],
   "ward_values": [
     "An Hải",
@@ -83,6 +83,7 @@
   "output": "Giá thuê dự đoán (VND/tháng)",
   "versions": {
     "sklearn": "1.9.1",
+    "lightgbm": "4.7.0",
     "pandas": "3.1.0",
     "numpy": "2.5.4",
     "joblib": "1.6.0"

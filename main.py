@@ -30,6 +30,7 @@ from scipy import sparse
 logging.basicConfig(level=logging.INFO)
 log = logging.getLogger("rental-api")
 
+ROOT_DIR = Path(__file__).resolve().parent
 warnings.filterwarnings("ignore", message="Found unknown categories")
 
 BACKGROUND_SIZE = 500
@@ -161,11 +162,17 @@ class ModelState:
 ROOM_STATE = ModelState(
     config=ModelConfig(
         property_type="room",
-        model_path=os.getenv("ROOM_MODEL_PATH", os.getenv("MODEL_PATH", "rental_price_model_tro.pkl")),
-        meta_path=os.getenv("ROOM_META_PATH", os.getenv("META_PATH", "model_metadata.json")),
-        csv_path=os.getenv("ROOM_CSV_PATH", os.getenv("CSV_PATH", "rental_room_rows1.csv")),
+        model_path=os.getenv(
+            "ROOM_MODEL_PATH",
+            os.getenv("MODEL_PATH", str(ROOT_DIR / "rental_price_model_tro.pkl")),
+        ),
+        meta_path=os.getenv(
+            "ROOM_META_PATH",
+            os.getenv("META_PATH", str(ROOT_DIR / "model_metadata_tro.json")),
+        ),
+        csv_path=os.getenv("ROOM_CSV_PATH", os.getenv("CSV_PATH", str(ROOT_DIR / "rental.csv"))),
         category_name="Phòng trọ",
-        iqr_k=3,
+        iqr_k=1.5,
         deduplicate_columns=("latitude", "longitude", "price_vnd", "size_m2", "furnishing_status"),
         feature_labels=ROOM_FEATURE_LABELS,
         excluded_wards=("Hải Vân",),
@@ -175,9 +182,16 @@ ROOM_STATE = ModelState(
 APARTMENT_STATE = ModelState(
     config=ModelConfig(
         property_type="apartment",
-        model_path=os.getenv("APARTMENT_MODEL_PATH", "rental_price_model_canho_hgb.pkl"),
-        meta_path=os.getenv("APARTMENT_META_PATH", "model_metadata_canho_hgb.json"),
-        csv_path=os.getenv("APARTMENT_CSV_PATH", os.getenv("CSV_PATH", "rental_room_rows1.csv")),
+        model_path=os.getenv(
+            "APARTMENT_MODEL_PATH", str(ROOT_DIR / "rental_price_model_canho_hgb.pkl")
+        ),
+        meta_path=os.getenv(
+            "APARTMENT_META_PATH", str(ROOT_DIR / "model_metadata_canho_hgb.json")
+        ),
+        csv_path=os.getenv(
+            "APARTMENT_CSV_PATH",
+            os.getenv("CSV_PATH", str(ROOT_DIR / "rental.csv")),
+        ),
         category_name="Căn hộ/Chung cư",
         iqr_k=1.5,
         deduplicate_columns=(
@@ -219,6 +233,10 @@ def _load_background(state: ModelState) -> pd.DataFrame | None:
         df = df.drop_duplicates(list(config.deduplicate_columns))
         if config.rooms_default is not None:
             df["rooms"] = df["rooms"].fillna(config.rooms_default)
+        else:
+            df["furnishing_status"] = df["furnishing_status"].replace(
+                "Không xác định", "Không nội thất"
+            )
         df["log_price"] = np.log(df["price_vnd"])
         df = df[_iqr_mask(df["log_price"], config.iqr_k) & _iqr_mask(df["size_m2"], config.iqr_k)]
         df = df[state.raw_features].dropna()
@@ -408,7 +426,7 @@ def _metadata(state: ModelState) -> dict[str, Any]:
         "best_params": meta.get("best_params"),
         "input_columns": state.raw_features,
         "feature_labels": state.config.feature_labels,
-        "furnishing_values": FURN_ALLOWED,
+        "furnishing_values": meta.get("furnishing_values", FURN_ALLOWED),
         "ward_values": meta.get("ward_values", []),
         "nearest_beach_code_values": meta.get("nearest_beach_code_values", []),
         "nearest_uni_code_values": meta.get("nearest_uni_code_values", []),

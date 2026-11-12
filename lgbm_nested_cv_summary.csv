@@ -1,0 +1,6 @@
+Outer_Fold,Best_Params,R2_VND,R2_Log,MAE_VND,RMSE_VND,MAPE_pct,Within_20pct
+1,"{'regressor__model__learning_rate': 0.03, 'regressor__model__n_estimators': 100, 'regressor__model__num_leaves': 31}",0.5061517222434078,0.4859252723741515,749533.1317421529,974844.0610222641,22.6257998091262,54.268292682926834
+2,"{'regressor__model__learning_rate': 0.05, 'regressor__model__n_estimators': 100, 'regressor__model__num_leaves': 31}",0.48532730194431095,0.526432664106266,757970.918836857,1035442.8951998261,24.256721557342836,53.529411764705884
+3,"{'regressor__model__learning_rate': 0.03, 'regressor__model__n_estimators': 100, 'regressor__model__num_leaves': 31}",0.4766856013271885,0.4695963650851177,793714.2789428585,1053025.4283419396,24.405374090971037,50.887573964497044
+4,"{'regressor__model__learning_rate': 0.03, 'regressor__model__n_estimators': 100, 'regressor__model__num_leaves': 31}",0.505615936436655,0.5292698013746386,759311.5298731176,947248.9595846657,26.715164821737286,49.112426035502956
+5,"{'regressor__model__learning_rate': 0.05, 'regressor__model__n_estimators': 100, 'regressor__model__num_leaves': 31}",0.502182964116948,0.4925331099984559,743305.5389834292,968907.6922624356,24.146850983785477,53.6144578313253

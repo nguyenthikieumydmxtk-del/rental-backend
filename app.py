@@ -1,3 +1,5 @@
+import os
+
 import streamlit as st
 import requests
 
@@ -18,37 +20,49 @@ app_mode = st.sidebar.radio(
 st.sidebar.markdown("---")
 st.sidebar.info(
     "💡 **Lưu ý cấu hình Backend:**\n"
-    "- **Căn hộ**: Chạy ở cổng `8000`\n"
-    "- **Phòng trọ**: Chạy ở cổng `8001` (hoặc cùng cổng nếu gộp router)"
+    "- Phòng trọ và căn hộ dùng chung một API.\n"
+    "- Cấu hình địa chỉ API bằng biến môi trường `API_BASE_URL`."
 )
 
-# Định nghĩa địa chỉ API tương ứng với từng loại hình# Thay vì chia 8000 và 8001, trỏ cả 2 mode về cổng 8000
-API_URLS = {
-    "🏠 Phòng trọ": "http://localhost:8000",
-    "🏢 Căn hộ / Chung cư": "http://localhost:8000"
+API_BASE_URL = os.getenv("API_BASE_URL", "http://localhost:8000").rstrip("/")
+PROPERTY_TYPES = {
+    "🏠 Phòng trọ": "room",
+    "🏢 Căn hộ / Chung cư": "apartment",
 }
-CURRENT_API_URL = API_URLS[app_mode]
+PROPERTY_TYPE = PROPERTY_TYPES[app_mode]
 
 
-# Hàm lấy metadata từ Backend
-@st.cache_data
-def fetch_meta(api_url):
-    try:
-        response = requests.get(f"{api_url}/meta", timeout=3)
-        if response.status_code == 200:
-            return response.json()
-    except Exception:
-        pass
-    # Giá trị dự phòng nếu backend chưa bật
-    return {
-        "ward_values": ["Hòa Khánh", "Hải Châu", "Ngũ Hành Sơn", "Sơn Trà", "Phước Mỹ"],
-        "furnishing_values": ["Không nội thất", "Nội thất cơ bản", "Đầy đủ nội thất", "Nội thất cao cấp", "Không xác định"],
-        "nearest_beach_code_values": ["MyKhe", "PhamVanDong", "XuanThieu", "NonNuoc"],
-        "nearest_uni_code_values": ["DUE", "DUT", "VKU", "SP"]
-    }
+def fetch_meta(api_url, property_type):
+    response = requests.get(
+        f"{api_url}/meta",
+        params={"property_type": property_type},
+        timeout=60,
+    )
+    response.raise_for_status()
+    metadata = response.json()
+    if not isinstance(metadata, dict):
+        raise ValueError("API trả metadata không đúng định dạng.")
+
+    required_fields = (
+        "ward_values",
+        "furnishing_values",
+        "nearest_beach_code_values",
+        "nearest_uni_code_values",
+    )
+    missing_fields = [
+        key for key in required_fields
+        if not isinstance(metadata.get(key), list) or not metadata[key]
+    ]
+    if missing_fields:
+        raise ValueError(f"API thiếu metadata bắt buộc: {', '.join(missing_fields)}")
+    return metadata
 
 
-meta_data = fetch_meta(CURRENT_API_URL)
+try:
+    meta_data = fetch_meta(API_BASE_URL, PROPERTY_TYPE)
+except (requests.RequestException, ValueError) as exc:
+    st.error(f"Không thể tải metadata từ API ({API_BASE_URL}): {exc}")
+    st.stop()
 
 
 # ============================================================================
@@ -59,10 +73,10 @@ if app_mode == "🏠 Phòng trọ":
     st.write("🤖 Hệ thống Học máy dự đoán giá thuê phòng trọ kết hợp giải thích SHAP")
     st.markdown("---")
 
-    valid_wards = meta_data.get("ward_values", ["Hòa Khánh", "Hải Châu", "Ngũ Hành Sơn"])
-    furnishing_values = meta_data.get("furnishing_values", ["Không nội thất", "Nội thất cơ bản", "Đầy đủ nội thất"])
-    valid_beaches = meta_data.get("nearest_beach_code_values", ["MyKhe", "PhamVanDong"])
-    valid_unis = meta_data.get("nearest_uni_code_values", ["DUE", "DUT"])
+    valid_wards = meta_data["ward_values"]
+    furnishing_values = meta_data["furnishing_values"]
+    valid_beaches = meta_data["nearest_beach_code_values"]
+    valid_unis = meta_data["nearest_uni_code_values"]
 
     col1, col2 = st.columns(2)
 
@@ -87,6 +101,7 @@ if app_mode == "🏠 Phòng trọ":
 
     if st.button("💰 DỰ ĐOÁN GIÁ THUÊ PHÒNG TRỌ", type="primary"):
         payload = {
+            "property_type": PROPERTY_TYPE,
             "size_m2": size_m2,
             "dist_to_cbd": dist_to_cbd,
             "dist_to_beach": dist_to_beach,
@@ -102,7 +117,9 @@ if app_mode == "🏠 Phòng trọ":
 
         with st.spinner("🤖 AI đang phân tích và định giá phòng trọ..."):
             try:
-                response = requests.post(f"{CURRENT_API_URL}/predict", json=payload, timeout=5)
+                response = requests.post(
+                    f"{API_BASE_URL}/predict", json=payload, timeout=60
+                )
                 if response.status_code == 200:
                     res_data = response.json()
                     price_vnd = res_data["prediction"]["price_vnd"]
@@ -116,13 +133,13 @@ if app_mode == "🏠 Phòng trọ":
                         st.info(f"📊 Khoảng tham khảo: Từ **{rng['low']:,.0f} VND** đến **{rng['high']:,.0f} VND**")
 
                     st.markdown("### 🔍 Phân tích các yếu tố ảnh hưởng (SHAP):")
-                    for c in res_data["explanation"].get("contributions", [])[:5]:
+                    for c in res_data["explanation"].get("contributions", [])[:10]:
                         icon = "📈" if c["direction"] == "tăng giá" else "📉"
-                        st.write(f"- **{c['label']}** ({c['value']}): làm **{c['direction']}** khoảng **{c['pct_effect']:.1f}%** {icon}")
+                        st.write(f"- **{c['label']}** ({c['value']}): làm **{c['direction']}** khoảng **{abs(c['vnd_effect']):,.0f} VND/tháng** {icon}")
                 else:
                     st.error(f"⚠️ Lỗi từ Server: {response.json().get('detail')}")
-            except Exception as e:
-                st.error(f"❌ Không thể kết nối tới API ({CURRENT_API_URL}): {e}")
+            except requests.RequestException as e:
+                st.error(f"❌ Không thể kết nối tới API ({API_BASE_URL}): {e}")
 
 
 # ============================================================================
@@ -133,12 +150,10 @@ elif app_mode == "🏢 Căn hộ / Chung cư":
     st.write("🤖 Hệ thống Học máy dự đoán giá thuê căn hộ kết hợp giải thích SHAP")
     st.markdown("---")
 
-    valid_wards = meta_data.get("ward_values", ["Phước Mỹ", "Hải Châu", "Sơn Trà", "Ngũ Hành Sơn"])
-    furnishing_values = meta_data.get("furnishing_values", [
-        "Không nội thất", "Nội thất cơ bản", "Đầy đủ nội thất", "Nội thất cao cấp", "Không xác định"
-    ])
-    valid_beaches = meta_data.get("nearest_beach_code_values", ["MyKhe", "PhamVanDong"])
-    valid_unis = meta_data.get("nearest_uni_code_values", ["DUE", "DUT"])
+    valid_wards = meta_data["ward_values"]
+    furnishing_values = meta_data["furnishing_values"]
+    valid_beaches = meta_data["nearest_beach_code_values"]
+    valid_unis = meta_data["nearest_uni_code_values"]
 
     col1, col2 = st.columns(2)
 
@@ -164,6 +179,7 @@ elif app_mode == "🏢 Căn hộ / Chung cư":
 
     if st.button("💰 DỰ ĐOÁN GIÁ THUÊ CĂN HỘ", type="primary"):
         payload = {
+            "property_type": PROPERTY_TYPE,
             "size_m2": size_m2,
             "rooms": int(rooms),
             "dist_to_cbd": dist_to_cbd,
@@ -180,7 +196,9 @@ elif app_mode == "🏢 Căn hộ / Chung cư":
 
         with st.spinner("🤖 AI đang phân tích và định giá căn hộ..."):
             try:
-                response = requests.post(f"{CURRENT_API_URL}/predict", json=payload, timeout=5)
+                response = requests.post(
+                    f"{API_BASE_URL}/predict", json=payload, timeout=60
+                )
                 if response.status_code == 200:
                     res_data = response.json()
                     price_vnd = res_data["prediction"]["price_vnd"]
@@ -194,10 +212,10 @@ elif app_mode == "🏢 Căn hộ / Chung cư":
                         st.info(f"📊 Khoảng tham khảo: Từ **{rng['low']:,.0f} VND** đến **{rng['high']:,.0f} VND**")
 
                     st.markdown("### 🔍 Phân tích các yếu tố ảnh hưởng (SHAP):")
-                    for c in res_data["explanation"].get("contributions", [])[:5]:
+                    for c in res_data["explanation"].get("contributions", [])[:10]:
                         icon = "📈" if c["direction"] == "tăng giá" else "📉"
-                        st.write(f"- **{c['label']}** ({c['value']}): làm **{c['direction']}** khoảng **{c['pct_effect']:.1f}%** {icon}")
+                        st.write(f"- **{c['label']}** ({c['value']}): làm **{c['direction']}** khoảng **{abs(c['vnd_effect']):,.0f} VND/tháng** {icon}")
                 else:
                     st.error(f"⚠️ Lỗi từ Server: {response.json().get('detail')}")
-            except Exception as e:
-                st.error(f"❌ Không thể kết nối tới API ({CURRENT_API_URL}): {e}")
+            except requests.RequestException as e:
+                st.error(f"❌ Không thể kết nối tới API ({API_BASE_URL}): {e}")
